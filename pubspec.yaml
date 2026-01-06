@@ -36,6 +36,8 @@ dependencies:
   flutter_image_compress: ^2.1.0
   path_provider: ^2.1.3
   path: ^1.9.0
+  shared_preferences: ^2.2.2
+  shimmer: ^3.0.0
 
 
 
@@ -72,15 +74,16 @@ flutter:
 
 
 
-flutter_native_splash:
-  color: "#0B3D02"
-  image: assets/images/splash_jurassicdex.png
-  android_12:
-    image: assets/images/splash_jurassicdex.png
-    icon_background_color: "#0B3D02"
-  android: true
-  ios: true
-  web: false
+# Splash natif désactivé - on utilise le splash Flutter animé
+# flutter_native_splash:
+#   color: "#0B3D02"
+#   image: assets/images/splash_jurassicdex.png
+#   android_12:
+#     image: assets/images/splash_jurassicdex.png
+#     icon_background_color: "#0B3D02"
+#   android: true
+#   ios: true
+#   web: false
 
 
 

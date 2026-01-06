@@ -1,6 +1,9 @@
+// Page principale - liste des dinosaures avec recherche et filtres
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shimmer/shimmer.dart';
 import 'EditDinosaurPage.dart';
 import 'dinosaur.dart';
 import 'dinosaur_detail_page.dart';
@@ -9,8 +12,7 @@ import 'AddDinosaurPage.dart';
 
 bool isNetworkPath(String? p) {
   if (p == null) return false;
-  final trimmed = p.trim();
-  final uri = Uri.tryParse(trimmed);
+  final uri = Uri.tryParse(p.trim());
   return uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
 }
 
@@ -25,29 +27,40 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   List<Dinosaur> _allDinos = [];
   List<Dinosaur> _filteredDinos = [];
   
-  // Recherche et filtres
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   DietType? _selectedDiet;
   bool _showFilters = false;
+  bool _showOnlyFavorites = false;
   
-  // Favoris
-  final Set<int> _favorites = {};
+  Set<int> _favorites = {};
+  static const String _favoritesKey = 'jurassicdex_favorites';
 
-  // Animation des filtres
   late AnimationController _filterAnimController;
   late Animation<double> _filterAnimation;
 
   @override
   void initState() {
     super.initState();
+    _loadFavorites();
     _future = _loadDinos();
-    _filterAnimController = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
-    );
+    
+    _filterAnimController = AnimationController(duration: const Duration(milliseconds: 300), vsync: this);
     _filterAnimation = CurvedAnimation(parent: _filterAnimController, curve: Curves.easeInOut);
     _searchController.addListener(_onSearchChanged);
+  }
+
+  Future<void> _loadFavorites() async {
+    final prefs = await SharedPreferences.getInstance();
+    final favList = prefs.getStringList(_favoritesKey) ?? [];
+    setState(() {
+      _favorites = favList.map((e) => int.tryParse(e)).whereType<int>().toSet();
+    });
+  }
+
+  Future<void> _saveFavorites() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_favoritesKey, _favorites.map((e) => e.toString()).toList());
   }
 
   @override
@@ -59,8 +72,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   Future<List<Dinosaur>> _loadDinos() async {
     final dinos = await DinoApi.fetchDinosaurs();
-    _allDinos = dinos;
-    _applyFilters();
+    setState(() {
+      _allDinos = dinos;
+      _applyFilters();
+    });
     return dinos;
   }
 
@@ -73,6 +88,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   void _applyFilters() {
     _filteredDinos = _allDinos.where((dino) {
+      if (_showOnlyFavorites && !_favorites.contains(dino.id)) return false;
       if (_searchQuery.isNotEmpty) {
         final matchesName = dino.name.toLowerCase().contains(_searchQuery);
         final matchesEra = dino.era.toLowerCase().contains(_searchQuery);
@@ -86,11 +102,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   void _toggleFilters() {
     setState(() {
       _showFilters = !_showFilters;
-      if (_showFilters) {
-        _filterAnimController.forward();
-      } else {
-        _filterAnimController.reverse();
-      }
+      _showFilters ? _filterAnimController.forward() : _filterAnimController.reverse();
     });
   }
 
@@ -98,12 +110,9 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     if (id == null) return;
     HapticFeedback.lightImpact();
     setState(() {
-      if (_favorites.contains(id)) {
-        _favorites.remove(id);
-      } else {
-        _favorites.add(id);
-      }
+      _favorites.contains(id) ? _favorites.remove(id) : _favorites.add(id);
     });
+    _saveFavorites();
   }
 
   Future<void> _refresh() async {
@@ -124,11 +133,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Row(children: [
-              Icon(Icons.check_circle, color: Colors.white),
-              SizedBox(width: 12),
-              Text('Dinosaure ajouté au Dex !'),
-            ]),
+            content: const Row(children: [Icon(Icons.check_circle, color: Colors.white), SizedBox(width: 12), Text('Dinosaure ajoute au Dex !')]),
             backgroundColor: Colors.green.shade700,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -141,447 +146,635 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.green.shade50,
-      appBar: AppBar(
-        title: const Text(
-          'JurassicDex',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 26),
+      backgroundColor: const Color(0xFFE8F5E9),
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildHeader(),
+            _buildSearchBar(),
+            SizeTransition(sizeFactor: _filterAnimation, child: _buildFilterSection()),
+            _buildStatsBar(),
+            Expanded(child: _buildDinoList()),
+          ],
         ),
-        centerTitle: true,
-        backgroundColor: Colors.green.shade900,
-        elevation: 6,
-        actions: [
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _onAddPressed,
+        backgroundColor: Colors.green.shade700,
+        icon: const Icon(Icons.add, color: Colors.white),
+        label: const Text('Nouveau', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: [Colors.green.shade800, Colors.green.shade600], begin: Alignment.topLeft, end: Alignment.bottomRight),
+        borderRadius: const BorderRadius.only(bottomLeft: Radius.circular(30), bottomRight: Radius.circular(30)),
+        boxShadow: [BoxShadow(color: Colors.green.shade900.withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 4))],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(12)),
+            child: const Text('🦕', style: TextStyle(fontSize: 28)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('JurassicDex', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.white, letterSpacing: 1.2)),
+                Text('Encyclopedie des dinosaures', style: TextStyle(fontSize: 12, color: Colors.white.withOpacity(0.8))),
+              ],
+            ),
+          ),
           IconButton(
-            icon: const Icon(Icons.add_circle_outline, size: 28, color: Colors.black), // Icône noire
-            tooltip: 'Ajouter un dinosaure',
-            onPressed: _onAddPressed,
+            onPressed: _toggleFilters,
+            icon: AnimatedRotation(
+              turns: _showFilters ? 0.5 : 0,
+              duration: const Duration(milliseconds: 300),
+              child: Icon(_showFilters ? Icons.filter_list_off : Icons.filter_list, color: Colors.white, size: 28),
+            ),
           ),
         ],
-
       ),
-      body: RefreshIndicator(
-        onRefresh: _refresh,
-        child: FutureBuilder<List<Dinosaur>>(
-          future: _future,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return ListView(children: const [
-                SizedBox(height: 300),
-                Center(child: CircularProgressIndicator(color: Colors.green)),
-              ]);
-            }
-            if (snapshot.hasError) {
-              return ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Text('Erreur: ${snapshot.error}', textAlign: TextAlign.center),
-                  const SizedBox(height: 8),
-                  ElevatedButton(
-                    onPressed: _refresh,
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700),
-                    child: const Text('Réessayer'),
-                  ),
-                ],
-              );
-            }
-            final dinos = snapshot.data ?? const <Dinosaur>[];
-            if (dinos.isEmpty) {
-              return ListView(children: const [
-                SizedBox(height: 100),
-                Center(child: Text('Aucun dinosaure trouvé.', style: TextStyle(fontSize: 18))),
-              ]);
-            }
-            return ListView.separated(
-              padding: const EdgeInsets.all(12),
-              itemCount: dinos.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final dino = dinos[index];
-                // Swipe-to-delete gesture
-                return Dismissible(
-                  key: Key('dino_${dino.id}'),
-                  direction: DismissDirection.endToStart,
-                  background: Container(
-                    alignment: Alignment.centerRight,
-                    padding: const EdgeInsets.only(right: 20),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade400,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: const Icon(Icons.delete, color: Colors.white, size: 32),
-                  ),
-                  confirmDismiss: (direction) async {
-                    if (dino.id == null) return false;
-                    return await showDialog<bool>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: const Text('Supprimer le dinosaure'),
-                        content: Text('Voulez-vous vraiment supprimer "${dino.name}" ?'),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-                          ElevatedButton(
-                            onPressed: () => Navigator.pop(ctx, true),
-                            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-                            child: const Text('Supprimer'),
-                          ),
-                        ],
-                      ),
-                    ) ?? false;
-                  },
-                  onDismissed: (direction) async {
-                    try {
-                      await DinoApi.deleteDinosaur(dino.id!);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Dinosaure supprimé')),
-                        );
-                        _refresh();
-                      }
-                    } catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Erreur suppression: $e')),
-                        );
-                        _refresh(); // Refresh to restore the item
-                      }
-                    }
-                  },
-                  child: _DinoCard(dino: dino, onEdited: _refresh, onDeleted: _refresh),
-                );
-              },
-            );
-          },
+    );
+  }
+
+  Widget _buildSearchBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: TextField(
+        controller: _searchController,
+        decoration: InputDecoration(
+          hintText: 'Rechercher un dinosaure...',
+          hintStyle: TextStyle(color: Colors.grey.shade500),
+          prefixIcon: Icon(Icons.search, color: Colors.green.shade700),
+          suffixIcon: _searchQuery.isNotEmpty
+            ? IconButton(icon: const Icon(Icons.clear), onPressed: () => _searchController.clear())
+            : null,
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: Colors.green.shade200, width: 2)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: Colors.green.shade600, width: 2)),
         ),
       ),
     );
   }
+
+  Widget _buildFilterSection() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Regime alimentaire', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _buildDietChip(null, 'Tous', Icons.select_all, Colors.grey),
+                ...DietType.values.map((d) => _buildDietChip(d, dietLabel(d), dietIcon(d), dietColor(d))),
+              ],
+            ),
+          ),
+          if (_selectedDiet != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: TextButton.icon(
+                onPressed: () => setState(() { _selectedDiet = null; _applyFilters(); }),
+                icon: const Icon(Icons.clear_all, size: 18),
+                label: const Text('Reinitialiser'),
+                style: TextButton.styleFrom(foregroundColor: Colors.red.shade400),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDietChip(DietType? diet, String label, IconData icon, Color color) {
+    final isSelected = _selectedDiet == diet;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: FilterChip(
+        selected: isSelected,
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [Icon(icon, size: 16, color: isSelected ? Colors.white : color), const SizedBox(width: 4), Text(label)],
+        ),
+        labelStyle: TextStyle(color: isSelected ? Colors.white : Colors.black87, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal),
+        selectedColor: color,
+        backgroundColor: Colors.white,
+        checkmarkColor: Colors.white,
+        onSelected: (_) {
+          HapticFeedback.selectionClick();
+          setState(() { _selectedDiet = diet; _applyFilters(); });
+        },
+      ),
+    );
+  }
+
+  Widget _buildStatsBar() {
+    final total = _allDinos.length;
+    final showing = _filteredDinos.length;
+    final favCount = _favorites.length;
+    
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 5, offset: const Offset(0, 2))],
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _StatItem(icon: Icons.catching_pokemon, label: 'Total', value: '$total', color: Colors.green),
+          _StatItem(icon: Icons.visibility, label: 'Affiches', value: '$showing', color: Colors.blue),
+          GestureDetector(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() { _showOnlyFavorites = !_showOnlyFavorites; _applyFilters(); });
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: _showOnlyFavorites ? Colors.red.shade50 : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                border: _showOnlyFavorites ? Border.all(color: Colors.red.shade300, width: 2) : null,
+              ),
+              child: _StatItem(icon: _showOnlyFavorites ? Icons.favorite : Icons.favorite_border, label: 'Favoris', value: '$favCount', color: Colors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDinoList() {
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      color: Colors.green.shade700,
+      child: FutureBuilder<List<Dinosaur>>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) return _buildLoadingState();
+          if (snapshot.hasError) return _buildErrorState(snapshot.error);
+          if (_filteredDinos.isEmpty && _allDinos.isNotEmpty) return _buildEmptyFilterState();
+          if (_filteredDinos.isEmpty) return _buildEmptyState();
+          
+          return ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+            itemCount: _filteredDinos.length,
+            itemBuilder: (context, index) {
+              final dino = _filteredDinos[index];
+              return Dismissible(
+                key: Key('dino_${dino.id}'),
+                direction: DismissDirection.endToStart,
+                background: Container(
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.only(right: 24),
+                  margin: const EdgeInsets.symmetric(vertical: 6),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(colors: [Colors.red.shade300, Colors.red.shade600]),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [Icon(Icons.delete_forever, color: Colors.white, size: 32), SizedBox(height: 4), Text('Supprimer', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))],
+                  ),
+                ),
+                confirmDismiss: (direction) => _confirmDelete(dino),
+                onDismissed: (direction) => _deleteDino(dino),
+                child: _DinoCard(
+                  dino: dino, index: index,
+                  isFavorite: _favorites.contains(dino.id),
+                  onFavoriteToggle: () => _toggleFavorite(dino.id),
+                  onEdited: _refresh, onDeleted: _refresh,
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildLoadingState() {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+      itemCount: 5,
+      itemBuilder: (context, index) => _buildSkeletonCard(),
+    );
+  }
+
+  Widget _buildSkeletonCard() {
+    return Shimmer.fromColors(
+      baseColor: Colors.grey.shade300,
+      highlightColor: Colors.grey.shade100,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        height: 140,
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+      ),
+    );
+  }
+
+  Widget _buildErrorState(Object? error) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Text('😵', style: TextStyle(fontSize: 64)),
+            const SizedBox(height: 16),
+            const Text('Oups ! Une meteorite a frappe le serveur...', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+            Text('$error', style: TextStyle(color: Colors.grey.shade600), textAlign: TextAlign.center),
+            const SizedBox(height: 24),
+            ElevatedButton.icon(
+              onPressed: _refresh,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reessayer'),
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade700, foregroundColor: Colors.white),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Text('🥚', style: TextStyle(fontSize: 64)),
+          const SizedBox(height: 16),
+          const Text('Aucun dinosaure decouvert', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Text('Ajoutez votre premier specimen !', style: TextStyle(color: Colors.grey.shade600)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyFilterState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Text('🔍', style: TextStyle(fontSize: 64)),
+          const SizedBox(height: 16),
+          const Text('Aucun resultat', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: () => setState(() { _selectedDiet = null; _searchController.clear(); _applyFilters(); }),
+            icon: const Icon(Icons.clear_all),
+            label: const Text('Reinitialiser les filtres'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _confirmDelete(Dinosaur dino) async {
+    if (dino.id == null) return false;
+    HapticFeedback.mediumImpact();
+    return await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(children: [Text('🦴 ', style: TextStyle(fontSize: 24)), Expanded(child: Text('Extinction confirmee ?'))]),
+        content: Text('Voulez-vous vraiment supprimer "${dino.name}" du Dex ?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Supprimer', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    ) ?? false;
+  }
+
+  Future<void> _deleteDino(Dinosaur dino) async {
+    try {
+      await DinoApi.deleteDinosaur(dino.id!);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(children: [const Icon(Icons.delete, color: Colors.white), const SizedBox(width: 12), Text('${dino.name} a disparu...')]),
+            backgroundColor: Colors.red.shade600,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        );
+        _refresh();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erreur: $e')));
+        _refresh();
+      }
+    }
+  }
 }
 
+// Widget pour afficher une stat
+class _StatItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+  const _StatItem({required this.icon, required this.label, required this.value, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Icon(icon, color: color, size: 20),
+        const SizedBox(height: 4),
+        Text(value, style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 16)),
+        Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+      ],
+    );
+  }
+}
+
+// Carte d'un dinosaure dans la liste
 class _DinoCard extends StatefulWidget {
   final Dinosaur dino;
+  final int index;
+  final bool isFavorite;
+  final VoidCallback onFavoriteToggle;
   final VoidCallback? onEdited;
   final VoidCallback? onDeleted;
-  const _DinoCard({required this.dino, this.onEdited, this.onDeleted});
+
+  const _DinoCard({required this.dino, required this.index, required this.isFavorite, required this.onFavoriteToggle, this.onEdited, this.onDeleted});
 
   @override
   State<_DinoCard> createState() => _DinoCardState();
 }
 
 class _DinoCardState extends State<_DinoCard> with SingleTickerProviderStateMixin {
-  late AnimationController _scaleController;
+  late AnimationController _controller;
   late Animation<double> _scaleAnimation;
   bool _isPressed = false;
 
   Dinosaur get dino => widget.dino;
-  VoidCallback? get onEdited => widget.onEdited;
-  VoidCallback? get onDeleted => widget.onDeleted;
 
   @override
   void initState() {
     super.initState();
-    _scaleController = AnimationController(
-      duration: const Duration(milliseconds: 150),
-      vsync: this,
-    );
-    _scaleAnimation = Tween<double>(begin: 1.0, end: 0.95).animate(
-      CurvedAnimation(parent: _scaleController, curve: Curves.easeInOut),
-    );
+    _controller = AnimationController(duration: const Duration(milliseconds: 150), vsync: this);
+    _scaleAnimation = Tween<double>(begin: 1.0, end: 0.97).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
   }
 
   @override
   void dispose() {
-    _scaleController.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
-  void _onTapDown(TapDownDetails details) {
-    _scaleController.forward();
-    setState(() => _isPressed = true);
-  }
+  void _onTapDown(TapDownDetails d) { _controller.forward(); setState(() => _isPressed = true); }
+  void _onTapUp(TapUpDetails d) { _controller.reverse(); setState(() => _isPressed = false); }
+  void _onTapCancel() { _controller.reverse(); setState(() => _isPressed = false); }
 
-  void _onTapUp(TapUpDetails details) {
-    _scaleController.reverse();
-    setState(() => _isPressed = false);
-  }
-
-  void _onTapCancel() {
-    _scaleController.reverse();
-    setState(() => _isPressed = false);
-  }
-
-  // Long press action - affiche un menu contextuel
-  void _onLongPress() {
-    _scaleController.reverse();
-    setState(() => _isPressed = false);
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.green.shade50,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+  void _navigateToDetail() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        pageBuilder: (context, animation, secondaryAnimation) => DinosaurDetailPage(dino: dino),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          return FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(begin: const Offset(0.05, 0), end: Offset.zero).animate(CurvedAnimation(parent: animation, curve: Curves.easeOut)),
+              child: child,
+            ),
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 350),
       ),
-      builder: (ctx) => _buildQuickActionsSheet(ctx),
     );
   }
 
-  Widget _buildQuickActionsSheet(BuildContext ctx) {
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
+  void _showQuickActions() {
+    HapticFeedback.mediumImpact();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2))),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                _buildDinoImage(size: 60),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('#${(dino.id ?? 0).toString().padLeft(3, '0')}', style: TextStyle(color: Colors.grey.shade500, fontWeight: FontWeight.bold)),
+                      Text(dino.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                      _buildDietBadge(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            _QuickAction(icon: Icons.visibility, color: Colors.blue, title: 'Voir les details', onTap: () { Navigator.pop(ctx); _navigateToDetail(); }),
+            _QuickAction(
+              icon: widget.isFavorite ? Icons.favorite : Icons.favorite_border,
+              color: Colors.red,
+              title: widget.isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+              onTap: () { Navigator.pop(ctx); widget.onFavoriteToggle(); },
+            ),
+            _QuickAction(
+              icon: Icons.edit, color: Colors.orange, title: 'Modifier',
+              onTap: () async {
+                Navigator.pop(ctx);
+                final updated = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => EditDinosaurPage(dino: dino)));
+                if (updated == true) widget.onEdited?.call();
+              },
+            ),
+            const SizedBox(height: 10),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDinoImage({double size = 80}) {
+    final path = dino.imagePath.trim();
+    final isNet = isNetworkPath(path);
+    return Hero(
+      tag: 'dino_${dino.id}',
+      child: Container(
+        width: size, height: size,
+        decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.green.shade200, width: 2)),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: isNet
+            ? Image.network(path, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _buildPlaceholder())
+            : Image.asset(path.isEmpty ? 'assets/images/LogoJurassicDex.png' : path, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _buildPlaceholder()),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlaceholder() => Container(color: Colors.green.shade100, child: const Center(child: Text('🦕', style: TextStyle(fontSize: 32))));
+
+  Widget _buildDietBadge() {
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: dietColor(dino.diet).withOpacity(0.2), borderRadius: BorderRadius.circular(8), border: Border.all(color: dietColor(dino.diet), width: 1)),
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.grey.shade400,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            dino.name,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 20),
-          ListTile(
-            leading: CircleAvatar(
-              backgroundColor: Colors.blue.shade100,
-              child: Icon(Icons.visibility, color: Colors.blue.shade700),
-            ),
-            title: const Text('Voir les détails'),
-            onTap: () {
-              Navigator.pop(ctx);
-              Navigator.of(context).push(
-                PageRouteBuilder(
-                  pageBuilder: (context, animation, secondaryAnimation) =>
-                      DinosaurDetailPage(dino: dino),
-                  transitionsBuilder: (context, animation, secondaryAnimation, child) {
-                    return FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0, 0.1),
-                          end: Offset.zero,
-                        ).animate(CurvedAnimation(
-                          parent: animation,
-                          curve: Curves.easeOut,
-                        )),
-                        child: child,
-                      ),
-                    );
-                  },
-                  transitionDuration: const Duration(milliseconds: 400),
-                ),
-              );
-            },
-          ),
-          ListTile(
-            leading: CircleAvatar(
-              backgroundColor: Colors.orange.shade100,
-              child: Icon(Icons.edit, color: Colors.orange.shade700),
-            ),
-            title: const Text('Modifier'),
-            onTap: () async {
-              Navigator.pop(ctx);
-              final updated = await Navigator.of(context).push<bool>(
-                MaterialPageRoute(builder: (_) => EditDinosaurPage(dino: dino)),
-              );
-              if (updated == true) {
-                onEdited?.call();
-              }
-            },
-          ),
-          ListTile(
-            leading: CircleAvatar(
-              backgroundColor: Colors.red.shade100,
-              child: Icon(Icons.delete, color: Colors.red.shade700),
-            ),
-            title: const Text('Supprimer'),
-            onTap: () async {
-              Navigator.pop(ctx);
-              if (dino.id == null) return;
-              final confirm = await showDialog<bool>(
-                context: context,
-                builder: (c) => AlertDialog(
-                  title: const Text('Supprimer le dinosaure'),
-                  content: Text('Voulez-vous vraiment supprimer "${dino.name}" ?'),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
-                    ElevatedButton(
-                      onPressed: () => Navigator.pop(c, true),
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-                      child: const Text('Supprimer'),
-                    ),
-                  ],
-                ),
-              );
-              if (confirm == true) {
-                try {
-                  await DinoApi.deleteDinosaur(dino.id!);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Dinosaure supprimé')),
-                    );
-                    onDeleted?.call();
-                  }
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Erreur suppression: $e')),
-                    );
-                  }
-                }
-              }
-            },
-          ),
-          const SizedBox(height: 10),
+          Text(dietEmoji(dino.diet), style: const TextStyle(fontSize: 12)),
+          const SizedBox(width: 4),
+          Text(dietLabel(dino.diet), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: dietColor(dino.diet))),
         ],
       ),
     );
   }
 
-  bool _isNetworkPath(String? p) {
-    if (p == null) return false;
-    final trimmed = p.trim();
-    final uri = Uri.tryParse(trimmed);
-    return uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
-  }
-
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final path = dino.imagePath.trim();
-    final isNet = _isNetworkPath(path);
-
-    final imageWidget = Hero(
-      tag: 'dino_${dino.id}',
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          width: 90,
-          height: 90,
-          color: Colors.green.shade100,
-          child: isNet
-              ? Image.network(path, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image))
-              : Image.asset(path.isEmpty ? 'assets/images/LogoJurassicDex.png' : path,
-              fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.image_not_supported)),
-        ),
-      ),
-    );
-
-    // GestureDetector pour gérer tap, long press et animation de scale
-    return GestureDetector(
-      onTapDown: _onTapDown,
-      onTapUp: _onTapUp,
-      onTapCancel: _onTapCancel,
-      onTap: () {
-        // Navigation avec animation personnalisée (effet slide + fade)
-        Navigator.of(context).push(
-          PageRouteBuilder(
-            pageBuilder: (context, animation, secondaryAnimation) =>
-                DinosaurDetailPage(dino: dino),
-            transitionsBuilder: (context, animation, secondaryAnimation, child) {
-              return FadeTransition(
-                opacity: animation,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0.05, 0),
-                    end: Offset.zero,
-                  ).animate(CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOut,
-                  )),
-                  child: child,
+    final dexNumber = '#${(dino.id ?? widget.index + 1).toString().padLeft(3, '0')}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: GestureDetector(
+        onTapDown: _onTapDown,
+        onTapUp: _onTapUp,
+        onTapCancel: _onTapCancel,
+        onTap: _navigateToDetail,
+        onLongPress: _showQuickActions,
+        child: ScaleTransition(
+          scale: _scaleAnimation,
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [Colors.green.shade400, Colors.green.shade600], begin: Alignment.topLeft, end: Alignment.bottomRight),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [BoxShadow(color: Colors.green.shade300.withOpacity(_isPressed ? 0.3 : 0.5), blurRadius: _isPressed ? 4 : 8, offset: Offset(0, _isPressed ? 2 : 4))],
+            ),
+            child: Stack(
+              children: [
+                Positioned(right: -20, bottom: -20, child: Opacity(opacity: 0.1, child: Text('🦖', style: TextStyle(fontSize: 100)))),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      _buildDinoImage(),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(dexNumber, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white.withOpacity(0.7))),
+                            Text(dino.name.isEmpty ? 'Inconnu' : dino.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white), maxLines: 1, overflow: TextOverflow.ellipsis),
+                            const SizedBox(height: 4),
+                            if (dino.era.isNotEmpty)
+                              Row(children: [
+                                Icon(Icons.history, size: 14, color: Colors.yellow.shade200),
+                                const SizedBox(width: 4),
+                                Flexible(child: Text(dino.era, style: TextStyle(fontSize: 12, color: Colors.yellow.shade200), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                              ]),
+                            const SizedBox(height: 6),
+                            Row(children: [
+                              _MiniStat(icon: Icons.height, value: '${dino.heightMeters.toStringAsFixed(1)}m'),
+                              const SizedBox(width: 8),
+                              _MiniStat(icon: Icons.straighten, value: '${dino.lengthMeters.toStringAsFixed(1)}m'),
+                              const SizedBox(width: 8),
+                              _MiniStat(icon: Icons.scale, value: '${dino.weight.toStringAsFixed(0)}kg'),
+                            ]),
+                          ],
+                        ),
+                      ),
+                      Column(children: [
+                        GestureDetector(
+                          onTap: () async {
+                            final updated = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => EditDinosaurPage(dino: dino)));
+                            if (updated == true) widget.onEdited?.call();
+                          },
+                          child: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: Colors.blue.shade400, shape: BoxShape.circle), child: const Icon(Icons.edit, color: Colors.white, size: 18)),
+                        ),
+                        const SizedBox(height: 8),
+                        GestureDetector(
+                          onTap: widget.onFavoriteToggle,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(color: widget.isFavorite ? Colors.red.shade400 : Colors.white.withOpacity(0.2), shape: BoxShape.circle),
+                            child: Icon(widget.isFavorite ? Icons.favorite : Icons.favorite_border, color: Colors.white, size: 18),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(padding: const EdgeInsets.all(6), decoration: BoxDecoration(color: dietColor(dino.diet), shape: BoxShape.circle), child: Icon(dietIcon(dino.diet), color: Colors.white, size: 14)),
+                      ]),
+                    ],
+                  ),
                 ),
-              );
-            },
-            transitionDuration: const Duration(milliseconds: 350),
-          ),
-        );
-      },
-      onLongPress: _onLongPress,
-      child: ScaleTransition(
-        scale: _scaleAnimation,
-        child: Card(
-          elevation: _isPressed ? 2 : 6,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          color: Colors.green.shade500,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-            children: [
-              imageWidget,
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(dino.name.isEmpty ? 'Dinosaure' : dino.name,
-                        style: textTheme.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.bold),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
-                    if (dino.era.isNotEmpty)
-                      Text(dino.era,
-                          style: textTheme.bodySmall?.copyWith(color: Colors.yellow.shade200),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        _ChipStat(label: 'Taille', value: '${dino.heightMeters.toStringAsFixed(1)} m'),
-                        _ChipStat(label: 'Longueur', value: '${dino.lengthMeters.toStringAsFixed(1)} m'),
-                        _ChipStat(label: 'Poids', value: '${dino.weight.toStringAsFixed(1)} kg'),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              _CircleIcon(icon: Icons.edit, color: Colors.blueAccent, onTap: () async {
-                final updated = await Navigator.of(context).push<bool>(
-                  MaterialPageRoute(builder: (_) => EditDinosaurPage(dino: dino)),
-                );
-                if (updated == true) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dinosaure modifié')));
-                  onEdited?.call();
-                }
-              }),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }
 }
 
-class _ChipStat extends StatelessWidget {
-  final String label;
+class _MiniStat extends StatelessWidget {
+  final IconData icon;
   final String value;
-  const _ChipStat({required this.label, required this.value});
+  const _MiniStat({required this.icon, required this.value});
+
   @override
   Widget build(BuildContext context) {
-    return Chip(
-      backgroundColor: Colors.green.shade100,
-      label: Text('$label: $value', style: const TextStyle(fontWeight: FontWeight.w600)),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(6)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [Icon(icon, size: 12, color: Colors.white70), const SizedBox(width: 2), Text(value, style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold))],
+      ),
     );
   }
 }
 
-class _CircleIcon extends StatelessWidget {
+class _QuickAction extends StatelessWidget {
   final IconData icon;
   final Color color;
+  final String title;
   final VoidCallback onTap;
-  const _CircleIcon({required this.icon, required this.color, required this.onTap});
+  const _QuickAction({required this.icon, required this.color, required this.title, required this.onTap});
+
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return ListTile(
+      leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: color)),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
+      trailing: Icon(Icons.chevron_right, color: Colors.grey.shade400),
       onTap: onTap,
-      child: CircleAvatar(
-        backgroundColor: color,
-        radius: 18,
-        child: Icon(icon, color: Colors.white, size: 18),
-      ),
     );
   }
 }

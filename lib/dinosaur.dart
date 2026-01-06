@@ -1,8 +1,11 @@
+// Modèle de données Dinosaur + fonctions utilitaires pour l'UI
 
 import 'package:flutter/material.dart';
 
+// Les différents régimes alimentaires possibles
 enum DietType { carnivore, herbivore, omnivore, insectivore, piscivore }
 
+// Fonctions pour afficher les infos du régime dans l'UI
 String dietLabel(DietType d) {
   switch (d) {
     case DietType.carnivore: return 'Carnivore';
@@ -13,7 +16,6 @@ String dietLabel(DietType d) {
   }
 }
 
-/// Retourne l'emoji correspondant au régime
 String dietEmoji(DietType d) {
   switch (d) {
     case DietType.carnivore: return '🥩';
@@ -24,7 +26,6 @@ String dietEmoji(DietType d) {
   }
 }
 
-/// Retourne la couleur associée au régime
 Color dietColor(DietType d) {
   switch (d) {
     case DietType.carnivore: return Colors.red.shade400;
@@ -35,7 +36,6 @@ Color dietColor(DietType d) {
   }
 }
 
-/// Retourne l'icône associée au régime
 IconData dietIcon(DietType d) {
   switch (d) {
     case DietType.carnivore: return Icons.restaurant;
@@ -46,17 +46,7 @@ IconData dietIcon(DietType d) {
   }
 }
 
-/// Liste des ères géologiques connues
-const List<String> knownEras = [
-  'Trias',
-  'Jurassique',
-  'Crétacé',
-  'Triassic',
-  'Jurassic', 
-  'Cretaceous',
-];
-
-/// Retourne la couleur associée à l'ère
+// Couleur selon l'ère géologique
 Color eraColor(String era) {
   final e = era.toLowerCase();
   if (e.contains('trias')) return Colors.purple.shade300;
@@ -65,15 +55,7 @@ Color eraColor(String era) {
   return Colors.grey.shade400;
 }
 
-/// Retourne l'icône associée à l'ère
-IconData eraIcon(String era) {
-  final e = era.toLowerCase();
-  if (e.contains('trias')) return Icons.looks_one;
-  if (e.contains('juras')) return Icons.looks_two;
-  if (e.contains('cret') || e.contains('créta')) return Icons.looks_3;
-  return Icons.history;
-}
-
+// Conversion string -> DietType (pour parser le JSON de l'API)
 DietType dietFromString(String? s) {
   final v = (s ?? '').toLowerCase().trim();
   switch (v) {
@@ -97,10 +79,11 @@ DietType dietFromString(String? s) {
   }
 }
 
+// Classe principale qui représente un dinosaure
 class Dinosaur {
   final int? id;
   final String name;
-  final String imagePath;         // peut être soit un asset, soit une URL complète
+  final String imagePath;
   final double heightMeters;
   final double lengthMeters;
   final String era;
@@ -120,20 +103,23 @@ class Dinosaur {
     this.era = '',
   });
 
+  // Factory pour créer un Dinosaur depuis le JSON de l'API
   factory Dinosaur.fromJson(Map<String, dynamic> j, {String baseImageUrl = ''}) {
+    // Helper pour convertir en double
     double toDouble(dynamic x) {
       if (x == null) return 0.0;
       if (x is num) return x.toDouble();
       return double.tryParse(x.toString()) ?? 0.0;
     }
 
+    // Gestion de l'URL de l'image
     final imageUrl = (j['ImageUrl'] ?? '').toString();
     final fullImagePath = imageUrl.startsWith('http')
         ? imageUrl
         : (baseImageUrl.isNotEmpty ? baseImageUrl + imageUrl : imageUrl);
 
     return Dinosaur(
-      id: (j['Id'] is num) ? (j['Id'] as num).toInt() : int.tryParse('${j['Id'] ??''}'),
+      id: (j['Id'] is num) ? (j['Id'] as num).toInt() : int.tryParse('${j['Id'] ?? ''}'),
       name: (j['Name'] ?? '').toString(),
       imagePath: fullImagePath,
       heightMeters: toDouble(j['Height']),

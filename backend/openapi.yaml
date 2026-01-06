@@ -1,0 +1,376 @@
+openapi: 3.0.3
+info:
+  title: JurassicDex API
+  description: |
+    API REST pour la gestion d'une encyclopédie de dinosaures.
+    Cette API permet de créer, lire, mettre à jour et supprimer des dinosaures (CRUD complet).
+  version: 1.0.0
+  contact:
+    name: Nicolas Wattiez
+    
+servers:
+  - url: http://localhost:3010
+    description: Serveur de développement local
+
+tags:
+  - name: Dinosaurs
+    description: Opérations CRUD sur les dinosaures
+  - name: Health
+    description: Vérification de l'état du serveur
+  - name: Images
+    description: Accès aux images statiques
+
+paths:
+  /dinosaur:
+    get:
+      tags:
+        - Health
+      summary: Healthcheck
+      description: Vérifie que le serveur et la base de données sont opérationnels
+      operationId: healthcheck
+      responses:
+        '200':
+          description: Serveur et DB opérationnels
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  db:
+                    type: object
+                    properties:
+                      ok:
+                        type: integer
+                        example: 1
+        '500':
+          description: Erreur serveur ou DB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /dinosaurs:
+    get:
+      tags:
+        - Dinosaurs
+      summary: Liste tous les dinosaures
+      description: Retourne la liste complète des dinosaures enregistrés dans le Dex
+      operationId: getAllDinosaurs
+      responses:
+        '200':
+          description: Liste des dinosaures
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Dinosaur'
+        '500':
+          description: Erreur serveur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Dinosaurs
+      summary: Crée un nouveau dinosaure
+      description: Ajoute un nouveau dinosaure au Dex avec possibilité d'uploader une image
+      operationId: createDinosaur
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - Name
+                - Height
+                - Weight
+                - Length
+                - Era
+                - Food
+              properties:
+                Name:
+                  type: string
+                  description: Nom du dinosaure
+                  example: Tyrannosaurus Rex
+                Height:
+                  type: number
+                  format: float
+                  description: Taille en mètres
+                  example: 5.5
+                Weight:
+                  type: number
+                  format: float
+                  description: Poids en kilogrammes
+                  example: 8000
+                Length:
+                  type: number
+                  format: float
+                  description: Longueur en mètres
+                  example: 12.3
+                Era:
+                  type: string
+                  description: Ère géologique
+                  example: Crétacé
+                Food:
+                  type: string
+                  description: Régime alimentaire
+                  enum:
+                    - Meat
+                    - Herbivore
+                    - Omnivore
+                    - Insectivore
+                    - Piscivore
+                  example: Meat
+                Description:
+                  type: string
+                  description: Description détaillée (optionnel)
+                  example: Le plus célèbre des dinosaures carnivores
+                image:
+                  type: string
+                  format: binary
+                  description: Image du dinosaure (JPEG, PNG, etc.) - max 5MB
+      responses:
+        '201':
+          description: Dinosaure créé avec succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dinosaur'
+        '400':
+          description: Données invalides ou champs obligatoires manquants
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Erreur serveur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /dinosaurs/{id}:
+    put:
+      tags:
+        - Dinosaurs
+      summary: Met à jour un dinosaure
+      description: Modifie les informations d'un dinosaure existant
+      operationId: updateDinosaur
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID unique du dinosaure
+          schema:
+            type: integer
+            example: 1
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - Name
+                - Height
+                - Weight
+                - Length
+                - Era
+                - Food
+              properties:
+                Name:
+                  type: string
+                  example: Tyrannosaurus Rex
+                Height:
+                  type: number
+                  format: float
+                  example: 5.5
+                Weight:
+                  type: number
+                  format: float
+                  example: 8000
+                Length:
+                  type: number
+                  format: float
+                  example: 12.3
+                Era:
+                  type: string
+                  example: Crétacé
+                Food:
+                  type: string
+                  enum:
+                    - Meat
+                    - Herbivore
+                    - Omnivore
+                    - Insectivore
+                    - Piscivore
+                  example: Meat
+                Description:
+                  type: string
+                  example: Le plus célèbre des dinosaures carnivores
+                ImageUrl:
+                  type: string
+                  description: Nom du fichier image actuel (pour conserver l'image existante)
+                  example: 1704412800000-trex.jpg
+                image:
+                  type: string
+                  format: binary
+                  description: Nouvelle image (remplace l'ancienne)
+      responses:
+        '200':
+          description: Dinosaure mis à jour
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dinosaur'
+        '400':
+          description: Données invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Dinosaure non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Erreur serveur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags:
+        - Dinosaurs
+      summary: Supprime un dinosaure
+      description: Supprime définitivement un dinosaure du Dex ainsi que son image associée
+      operationId: deleteDinosaur
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID unique du dinosaure à supprimer
+          schema:
+            type: integer
+            example: 1
+      responses:
+        '204':
+          description: Dinosaure supprimé avec succès (pas de contenu)
+        '404':
+          description: Dinosaure non trouvé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Erreur serveur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /images/{filename}:
+    get:
+      tags:
+        - Images
+      summary: Récupère une image
+      description: Retourne l'image d'un dinosaure par son nom de fichier
+      operationId: getImage
+      parameters:
+        - name: filename
+          in: path
+          required: true
+          description: Nom du fichier image
+          schema:
+            type: string
+            example: 1704412800000-trex.jpg
+      responses:
+        '200':
+          description: Image retournée
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Image non trouvée
+
+components:
+  schemas:
+    Dinosaur:
+      type: object
+      properties:
+        Id:
+          type: integer
+          description: Identifiant unique auto-généré
+          example: 1
+        Name:
+          type: string
+          description: Nom du dinosaure
+          example: Tyrannosaurus Rex
+        Height:
+          type: number
+          format: float
+          description: Taille en mètres
+          example: 5.5
+        Weight:
+          type: number
+          format: float
+          description: Poids en kilogrammes
+          example: 8000
+        Length:
+          type: number
+          format: float
+          description: Longueur en mètres
+          example: 12.3
+        Era:
+          type: string
+          description: Ère géologique (Trias, Jurassique, Crétacé)
+          example: Crétacé
+        Food:
+          type: string
+          description: Régime alimentaire
+          enum:
+            - Meat
+            - Herbivore
+            - Omnivore
+            - Insectivore
+            - Piscivore
+          example: Meat
+        Description:
+          type: string
+          nullable: true
+          description: Description détaillée
+          example: Le plus célèbre des dinosaures carnivores
+        ImageUrl:
+          type: string
+          nullable: true
+          description: Nom du fichier image stocké
+          example: 1704412800000-trex.jpg
+        ImagePublicUrl:
+          type: string
+          nullable: true
+          description: URL publique pour accéder à l'image
+          example: /images/1704412800000-trex.jpg
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Message d'erreur
+          example: Champs obligatoires manquants
